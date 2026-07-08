@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HERNA — 10 braingames</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/6.26.0/babel.min.js"></script>
+<style>html,body{margin:0;padding:0}</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef } = React;
+
+// ─── Sdílený vizuál (stejná řeč jako Kukačka) ───
+const C = {
+  paper: "#F1F3EB", ink: "#232B1E", soft: "#5A6350", teal: "#2E7A8C",
+  moss: "#567D46", mossPale: "#E4ECDD", bramble: "#B0503C", bramblePale: "#F3DCD5",
+  line: "#D8DCCE", card: "#FBFCF8",
+};
+const norm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+const clamp = (n) => Math.max(0, Math.min(100, n));
+const tb = (t, full, zero, max) => (t <= full ? max : t >= zero ? 0 : Math.round((max * (zero - t)) / (zero - full)));
+const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+function useTimer(running) {
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => setT((x) => x + 1), 1000);
+    return () => clearInterval(id);
+  }, [running]);
+  return t;
+}
+
+const btn = { fontFamily: "'Outfit',system-ui,sans-serif", fontWeight: 600, border: "none", cursor: "pointer", borderRadius: 12 };
+const tileBtn = (state) => ({
+  ...btn, padding: "13px 8px", fontSize: 15, letterSpacing: ".02em",
+  border: `1.5px solid ${state === "ok" ? C.moss : state === "bad" ? C.bramble : C.line}`,
+  background: state === "ok" ? C.mossPale : state === "bad" ? C.bramblePale : C.card, color: C.ink,
+});
+
+function Shell({ meta, elapsed, live, children, onBack }) {
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+        <button onClick={onBack} style={{ ...btn, background: "transparent", color: C.soft, fontSize: 14, padding: "6px 0" }}>← Herna</button>
+        <span style={{ fontSize: 13, color: C.soft, fontVariantNumeric: "tabular-nums" }}>⏱ {fmt(elapsed)} · {live} b</span>
+      </div>
+      <h2 style={{ fontFamily: "'Fraunces',Georgia,serif", fontSize: 26, margin: "2px 0 2px" }}>{meta.icon} {meta.name}</h2>
+      <p style={{ fontSize: 14, color: C.soft, margin: "0 0 16px", lineHeight: 1.4 }}>{meta.rule}</p>
+      {children}
+    </div>
+  );
+}
+
+function Progress({ i, n }) {
+  return <div style={{ fontSize: 11, letterSpacing: ".08em", textTransform: "uppercase", color: C.soft, fontWeight: 600, marginBottom: 8 }}>Kolo {i + 1} / {n}</div>;
+}
+
+function Result({ score, detail, onBack }) {
+  return (
+    <div style={{ marginTop: 18, padding: 18, borderRadius: 16, background: C.card, border: `1.5px solid ${C.ink}`, textAlign: "center" }}>
+      <div style={{ fontFamily: "'Fraunces',Georgia,serif", fontSize: 40, fontWeight: 700 }}>{score}<span style={{ fontSize: 16, color: C.soft }}>/100</span></div>
+      {detail && <div style={{ fontSize: 13.5, color: C.soft, marginTop: 6, lineHeight: 1.5 }}>{detail}</div>}
+      <button onClick={onBack} style={{ ...btn, marginTop: 14, padding: "12px 26px", fontSize: 15, background: C.ink, color: C.paper }}>Zpět do herny</button>
+    </div>
+  );
+}
+
+function TypeGame({ meta, rounds, ptsPer, onDone, onBack, renderPrompt }) {
+  // sdílený motor pro TMEL a DVOJSMYSL: psaná odpověď, −4 za omyl, odhalit = 0 bodů
+  const [i, setI] = useState(0);
+  const [val, setVal] = useState("");
+  const [hits, setHits] = useState(0);
+  const [wrongs, setWrongs] = useState(0);
+  const [flash, setFlash] = useState(null);
+  const [done, setDone] = useState(false);
+  const [finalT, setFinalT] = useState(0);
+  const elapsed = useTimer(!done);
+  const live = clamp(hits * ptsPer - wrongs * 4);
+
+  const next = (gain) => {
+    if (i + 1 >= rounds.length) {
+      const t = elapsed;
+      setFinalT(t);
+      setDone(true);
+      const total = clamp((hits + gain) * ptsPer - wrongs * 4 + tb(t, 60, 300, 20));
+      setTimeout(() => onDone(total), 0);
+    } else { setI(i + 1); setVal(""); }
+  };
+  const submit = () => {
+    if (!val.trim()) return;
+    if (norm(val) === norm(rounds[i].ans)) { setFlash("ok"); setTimeout(() => { setFlash(null); setHits(h => h + 1); next(1); }, 500); }
+    else { setWrongs(w => w + 1); setFlash("bad"); setTimeout(() => setFlash(null), 500); }
+  };
+  if (done) return <Shell meta={meta} elapsed={finalT} live={clamp(hits * ptsPer - wrongs * 4 + tb(finalT, 60, 300, 20))} onBack={onBack}>
+    <Result score={clamp(hits * ptsPer - wrongs * 4 + tb(finalT, 60, 300, 20))} detail={`Uhodnuto ${hits}/${rounds.length} · omyly −${wrongs * 4} b · časový bonus +${tb(finalT, 60, 300, 20)} b`} onBack={onBack} />
+  </Shell>;
+  return (
+    <Shell meta={meta} elapsed={elapsed} live={live} onBack={onBack}>
+      <Progress i={i} n={rounds.length} />
+      {renderPrompt(rounds[i])}
+      <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+        <input value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()}
+          placeholder="Odpověď…" autoCapitalize="none"
+          style={{ flex: 1, padding: "12px 14px", fontSize: 16, borderRadius: 12, border: `1.5px solid ${flash === "bad" ? C.bramble : flash === "ok" ? C.moss : C.line}`, background: flash === "bad" ? C.bramblePale : flash === "ok" ? C.mossPale : C.card, outline: "none", fontFamily: "'Outfit',sans-serif" }} />
+        <button onClick={submit} style={{ ...btn, padding: "0 20px", background: C.ink, color: C.paper, fontSize: 15 }}>OK</button>
+      </div>
+      <button onClick={() => { setVal(rounds[i].ans); setFlash("ok"); setTimeout(() => { setFlash(null); next(0); }, 900); }}
+        style={{ ...btn, marginTop: 10, background: "transparent", color: C.soft, fontSize: 13, textDecoration: "underline" }}>
+        Odhalit a jít dál — 0 b
+      </button>
+    </Shell>
+  );
+}
+
+// ─── 1 · TMEL ───
+const TMEL_DATA = [
+  { a: "počítačová ___", b: "polní ___", ans: "MYŠ" },
+  { a: "ptačí ___", b: "kulometné ___", ans: "HNÍZDO" },
+  { a: "zimní ___", b: "věčný ___", ans: "SPÁNEK" },
+  { a: "černá ___", b: "ozonová ___", ans: "DÍRA" },
+];
+const Tmel = (p) => <TypeGame {...p} rounds={TMEL_DATA} ptsPer={20} renderPrompt={(r) => (
+  <div style={{ display: "grid", gap: 8 }}>
+    {[r.a, r.b].map((x, k) => <div key={k} style={{ padding: "16px 14px", borderRadius: 14, background: C.card, border: `1.5px solid ${C.line}`, fontSize: 18, fontFamily: "'Fraunces',Georgia,serif", fontWeight: 600, textAlign: "center" }}>{x}</div>)}
+  </div>
+)} />;
+
+// ─── 10 · DVOJSMYSL ───
+const DVOJ_DATA = [
+  { a: "česká měna", b: "horní část stromu", ans: "KORUNA" },
+  { a: "sídlo šlechty", b: "zamyká dveře", ans: "ZÁMEK" },
+  { a: "studentské bydlení", b: "po ní jezdí vlak", ans: "KOLEJ" },
+  { a: "velký pták", b: "zvedá břemena na stavbě", ans: "JEŘÁB" },
+  { a: "zvedá se na moři", b: "stříhá se z ovcí", ans: "VLNA" },
+];
+const Dvojsmysl = (p) => <TypeGame {...p} rounds={DVOJ_DATA} ptsPer={16} renderPrompt={(r) => (
+  <div style={{ display: "grid", gap: 8 }}>
+    {[r.a, r.b].map((x, k) => <div key={k} style={{ padding: "16px 14px", borderRadius: 14, background: C.card, border: `1.5px solid ${C.line}`, fontSize: 17, textAlign: "center" }}><span style={{ color: C.teal, fontWeight: 700, marginRight: 8 }}>{k + 1}.</span>{x}</div>)}
+  </div>
+)} />;
+
+// ─── sdílený motor pro výběrové hry (HUMBUK, POSLOUPKA, ROTOR) ───
+function PickGame({ meta, rounds, ptsPer, bonusMax, onDone, onBack, renderRound, renderOption, explain }) {
+  const [i, setI] = useState(0);
+  const [picked, setPicked] = useState(null);
+  const [hits, setHits] = useState(0);
+  const [done, setDone] = useState(false);
+  const [finalT, setFinalT] = useState(0);
+  const elapsed = useTimer(!done);
+  const r = rounds[i];
+  const pick = (k) => {
+    if (picked !== null) return;
+    setPicked(k);
+    const hit = k === r.correct;
+    const newHits = hits + (hit ? 1 : 0);
+    setTimeout(() => {
+      if (i + 1 >= rounds.length) {
+        setFinalT(elapsed); setHits(newHits); setDone(true);
+        onDone(clamp(newHits * ptsPer + tb(elapsed, 75, 360, bonusMax)));
+      } else { setHits(newHits); setI(i + 1); setPicked(null); }
+    }, 1400);
+  };
+  const score = clamp(hits * ptsPer + (done ? tb(finalT, 75, 360, bonusMax) : 0));
+  if (done) return <Shell meta={meta} elapsed={finalT} live={score} onBack={onBack}>
+    <Result score={score} detail={`Správně ${hits}/${rounds.length} · časový bonus +${tb(finalT, 75, 360, bonusMax)} b`} onBack={onBack} />
+  </Shell>;
+  return (
+    <Shell meta={meta} elapsed={elapsed} live={hits * ptsPer} onBack={onBack}>
+      <Progress i={i} n={rounds.length} />
+      {renderRound(r)}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
+        {r.options.map((opt, k) => {
+          const state = picked === null ? null : k === r.correct ? "ok" : k === picked ? "bad" : null;
+          return <button key={k} onClick={() => pick(k)} disabled={picked !== null} style={tileBtn(state)}>{renderOption(opt)}</button>;
+        })}
+      </div>
+      {picked !== null && explain && <div style={{ marginTop: 10, fontSize: 13.5, color: C.soft, lineHeight: 1.45 }}>{explain(r)}</div>}
+    </Shell>
+  );
+}
+
+// ─── 2 · HUMBUK ───
+const HUMBUK_DATA = [
+  { options: ["OKŘÍN", "ŠKOPEK", "DRNKOTKA", "VĚRTEL"], correct: 2, gloss: "Okřín = dřevěná mísa · škopek = nádoba · věrtel = stará dutá míra. Drnkotka neexistuje." },
+  { options: ["MŽOUREK", "KUTLOCH", "PAČESY", "BRSLEN"], correct: 0, gloss: "Kutloch = pelech · pačesy = rozcuchané vlasy · brslen = keř. Mžourek neexistuje." },
+  { options: ["FANFRNOCH", "ŠPUNTOVICE", "CVIKR", "ŠTOKRLE"], correct: 1, gloss: "Fanfrnoch = vánoční bzučivý nástroj · cvikr = skřipec · štokrle = stolička. Špuntovice neexistuje." },
+  { options: ["KRÁGL", "KVELB", "HAMPEJZ", "VRZULKA"], correct: 3, gloss: "Krágl = límec · kvelb = klenutý krám · hampejz = pochybný podnik. Vrzulka neexistuje." },
+  { options: ["ŠAMSTR", "CHRUPKAVEC", "MERUNA", "FUNUS"], correct: 1, gloss: "Šamstr = nápadník · meruna = míč · funus = pohřeb. Chrupkavec neexistuje." },
+];
+const Humbuk = (p) => <PickGame {...p} rounds={HUMBUK_DATA} ptsPer={16} bonusMax={20}
+  renderRound={() => <div style={{ fontSize: 15.5, marginBottom: 4 }}>Tři slova jsou skutečná. Které je <b>humbuk</b>?</div>}
+  renderOption={(o) => o} explain={(r) => r.gloss} />;
+
+// ─── 4 · POSLOUPKA ───
+const POSL_DATA = [
+  { seq: "4 · 9 · 16 · 25 · ?", options: [30, 34, 36, 49], correct: 2, gloss: "Druhé mocniny: 2², 3², 4², 5² → 6² = 36." },
+  { seq: "2 · 6 · 12 · 20 · 30 · ?", options: [36, 40, 42, 44], correct: 2, gloss: "n·(n+1): 1·2, 2·3, … → 6·7 = 42." },
+  { seq: "31 · 28 · 31 · 30 · ?", options: [28, 29, 30, 31], correct: 3, gloss: "Počty dnů v měsících: leden, únor, březen, duben → květen = 31." },
+  { seq: "61 · 52 · 63 · 94 · ?", options: [25, 46, 81, 105], correct: 1, gloss: "Druhé mocniny pozpátku: 16, 25, 36, 49 → 64 → „46“." },
+  { seq: "5 · 3 · 3 · 5 · 3 · 4 · 4 · 3 · ?", options: [3, 4, 5, 6], correct: 2, gloss: "Počet písmen číslovek: jedna(5), dva(3), tři(3)… → devět = 5." },
+];
+const Posloupka = (p) => <PickGame {...p} rounds={POSL_DATA} ptsPer={16} bonusMax={20}
+  renderRound={(r) => <div style={{ padding: "18px 12px", borderRadius: 14, background: C.card, border: `1.5px solid ${C.line}`, textAlign: "center", fontFamily: "'Fraunces',Georgia,serif", fontSize: 22, fontWeight: 600, letterSpacing: ".04em" }}>{r.seq}</div>}
+  renderOption={(o) => o} explain={(r) => r.gloss} />;
+
+// ─── 5 · ROTOR ───
+function rot90(g) { const n = g.length; return Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => g[n - 1 - c][r]).join("")); }
+const rotK = (g, k) => { let x = g; for (let i = 0; i < k; i++) x = rot90(x); return x; };
+const mirror = (g) => g.map((row) => row.split("").reverse().join(""));
+function flip(g, r, c) { return g.map((row, ri) => ri !== r ? row : row.slice(0, c) + (row[c] === "1" ? "0" : "1") + row.slice(c + 1)); }
+const ROTOR_BASES = [
+  ["11000", "01000", "01110", "00010", "00011"],
+  ["10011", "10010", "11100", "00100", "01100"],
+  ["01110", "01000", "11011", "00010", "00110"],
+  ["11001", "00101", "01110", "01000", "10001"],
+  ["00111", "01001", "11010", "01000", "11001"],
+];
+const ROTOR_DATA = ROTOR_BASES.map((base, i) => {
+  const k = [1, 2, 3, 1, 2][i];
+  const correctGrid = rotK(base, k);
+  const opts = [correctGrid, mirror(base), rotK(mirror(base), 1), flip(correctGrid, (i + 1) % 5, (i * 2 + 1) % 5)];
+  const perm = [[2, 0, 3, 1], [1, 3, 0, 2], [3, 1, 2, 0], [0, 2, 1, 3], [2, 3, 1, 0]][i];
+  const options = perm.map((j) => opts[j]);
+  return { base, options, correct: perm.indexOf(0) };
+});
+function MiniGrid({ g, size = 13 }) {
+  return (
+    <svg width={g.length * size} height={g.length * size} style={{ display: "block", margin: "0 auto" }}>
+      {g.map((row, r) => row.split("").map((cell, c) => (
+        <rect key={`${r}-${c}`} x={c * size} y={r * size} width={size - 1} height={size - 1} rx={2}
+          fill={cell === "1" ? C.ink : "#E7EAE0"} />
+      )))}
+    </svg>
+  );
+}
+const Rotor = (p) => <PickGame {...p} rounds={ROTOR_DATA} ptsPer={16} bonusMax={20}
+  renderRound={(r) => (
+    <div style={{ padding: 14, borderRadius: 14, background: C.card, border: `1.5px solid ${C.line}` }}>
+      <div style={{ fontSize: 12, color: C.soft, textAlign: "center", marginBottom: 8 }}>ORIGINÁL — který z tvarů níže je jeho otočení? (zrcadlo nepočítá)</div>
+      <MiniGrid g={r.base} size={17} />
+    </div>
+  )}
+  renderOption={(o) => <MiniGrid g={o} />} explain={() => null} />;
+
+// ─── 3 · ODHADEM ───
+const ODHAD_DATA = [
+  { q: "Jak dlouhá je Vltava?", unit: "km", a: 430 },
+  { q: "Jak vysoká je Sněžka?", unit: "m n. m.", a: 1603 },
+  { q: "Kolik kláves má klavír?", unit: "kláves", a: 88 },
+  { q: "Průměrná vzdálenost Země–Měsíc?", unit: "km", a: 384400 },
+  { q: "Kolik schodů má Petřínská rozhledna?", unit: "schodů", a: 299 },
+];
+function Odhadem({ meta, onDone, onBack }) {
+  const [i, setI] = useState(0);
+  const [val, setVal] = useState("");
+  const [rounds, setRounds] = useState([]); // {guess, pts}
+  const [reveal, setReveal] = useState(false);
+  const [done, setDone] = useState(false);
+  const elapsed = useTimer(!done);
+  const total = rounds.reduce((s, r) => s + r.pts, 0);
+  const submit = () => {
+    const g = parseFloat(val.replace(",", "."));
+    if (!g || g <= 0) return;
+    const a = ODHAD_DATA[i].a;
+    const pts = Math.max(0, Math.round(20 * (1 - Math.abs(Math.log10(g / a)))));
+    setRounds([...rounds, { guess: g, pts }]);
+    setReveal(true);
+  };
+  const next = () => {
+    if (i + 1 >= ODHAD_DATA.length) { setDone(true); onDone(clamp(total)); }
+    else { setI(i + 1); setVal(""); setReveal(false); }
+  };
+  if (done) return <Shell meta={meta} elapsed={elapsed} live={total} onBack={onBack}>
+    <Result score={clamp(total)} detail={ODHAD_DATA.map((q, k) => `${q.q.slice(0, -1)}: ${q.a.toLocaleString("cs")} ${q.unit} → +${rounds[k].pts} b`).join(" · ")} onBack={onBack} />
+  </Shell>;
+  const q = ODHAD_DATA[i];
+  return (
+    <Shell meta={meta} elapsed={elapsed} live={total} onBack={onBack}>
+      <Progress i={i} n={ODHAD_DATA.length} />
+      <div style={{ padding: "18px 14px", borderRadius: 14, background: C.card, border: `1.5px solid ${C.line}`, textAlign: "center", fontFamily: "'Fraunces',Georgia,serif", fontSize: 20, fontWeight: 600 }}>{q.q}</div>
+      {!reveal ? (
+        <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+          <input value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} inputMode="decimal" placeholder={q.unit}
+            style={{ flex: 1, padding: "12px 14px", fontSize: 16, borderRadius: 12, border: `1.5px solid ${C.line}`, background: C.card, outline: "none", fontFamily: "'Outfit',sans-serif" }} />
+          <button onClick={submit} style={{ ...btn, padding: "0 20px", background: C.ink, color: C.paper, fontSize: 15 }}>Tipnout</button>
+        </div>
+      ) : (
+        <div style={{ marginTop: 14, textAlign: "center" }}>
+          <div style={{ fontSize: 15 }}>Správně: <b>{q.a.toLocaleString("cs")} {q.unit}</b> · tvůj tip {rounds[i].guess.toLocaleString("cs")}</div>
+          <div style={{ fontFamily: "'Fraunces',Georgia,serif", fontSize: 26, fontWeight: 700, color: rounds[i].pts >= 14 ? C.moss : rounds[i].pts >= 7 ? C.ink : C.bramble, margin: "6px 0" }}>+{rounds[i].pts} b</div>
+          <button onClick={next} style={{ ...btn, padding: "11px 24px", background: C.ink, color: C.paper, fontSize: 15 }}>{i + 1 >= ODHAD_DATA.length ? "Vyhodnotit" : "Další"}</button>
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+// ─── 6 · BLESK ───
+const BLESK_DATA = [
+  { grid: ["🍎", "🔑", "🐟", "🍎", "🔑", "🍎"], qs: [
+    { q: "Kolik bylo 🍎?", options: ["2", "3", "4", "5"], correct: 1 },
+    { q: "Byla v mřížce 🐟?", options: ["Ano", "Ne"], correct: 0 }] },
+  { grid: ["🚗", "⭐", "🌙", "⭐", "🚗", "⭐"], qs: [
+    { q: "Kolik bylo 🚗?", options: ["1", "2", "3", "4"], correct: 1 },
+    { q: "Bylo v mřížce ☀️?", options: ["Ano", "Ne"], correct: 1 }] },
+  { grid: ["🐸", "🎩", "🔔", "🐸", "🎩", "🐸"], qs: [
+    { q: "Čeho bylo nejvíc?", options: ["🐸", "🎩", "🔔"], correct: 0 },
+    { q: "Kolik bylo 🎩?", options: ["1", "2", "3", "4"], correct: 1 }] },
+];
+function Blesk({ meta, onDone, onBack }) {
+  const [round, setRound] = useState(0);
+  const [phase, setPhase] = useState("ready"); // ready | show | quiz
+  const [count, setCount] = useState(3);
+  const [qi, setQi] = useState(0);
+  const [picked, setPicked] = useState(null);
+  const [hits, setHits] = useState(0);
+  const [done, setDone] = useState(false);
+  const [finalT, setFinalT] = useState(0);
+  const elapsed = useTimer(!done);
+
+  useEffect(() => {
+    if (phase !== "show") return;
+    if (count <= 0) { setPhase("quiz"); return; }
+    const id = setTimeout(() => setCount((c) => c - 1), 1000);
+    return () => clearTimeout(id);
+  }, [phase, count]);
+
+  const r = BLESK_DATA[round];
+  const pick = (k) => {
+    if (picked !== null) return;
+    setPicked(k);
+    const hit = k === r.qs[qi].correct;
+    const newHits = hits + (hit ? 1 : 0);
+    setTimeout(() => {
+      setHits(newHits); setPicked(null);
+      if (qi + 1 < r.qs.length) setQi(qi + 1);
+      else if (round + 1 < BLESK_DATA.length) { setRound(round + 1); setQi(0); setPhase("ready"); setCount(3); }
+      else { setFinalT(elapsed); setDone(true); onDone(clamp(newHits * 15 + tb(elapsed, 60, 240, 10))); }
+    }, 1100);
+  };
+  const score = clamp(hits * 15 + (done ? tb(finalT, 60, 240, 10) : 0));
+  if (done) return <Shell meta={meta} elapsed={finalT} live={score} onBack={onBack}>
+    <Result score={score} detail={`Správně ${hits}/6 otázek · časový bonus +${tb(finalT, 60, 240, 10)} b`} onBack={onBack} />
+  </Shell>;
+  return (
+    <Shell meta={meta} elapsed={elapsed} live={hits * 15} onBack={onBack}>
+      <Progress i={round} n={BLESK_DATA.length} />
+      {phase === "ready" && (
+        <div style={{ textAlign: "center", paddingTop: 20 }}>
+          <p style={{ fontSize: 15, color: C.soft }}>Mřížka se ukáže jen na 3 vteřiny. Připraven?</p>
+          <button onClick={() => { setPhase("show"); setCount(3); }} style={{ ...btn, padding: "13px 30px", fontSize: 16, background: C.ink, color: C.paper }}>⚡ Ukázat</button>
+        </div>
+      )}
+      {phase === "show" && (
+        <div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 8 }}>
+            {r.grid.map((e, k) => <div key={k} style={{ padding: "18px 0", textAlign: "center", fontSize: 32, background: C.card, border: `1.5px solid ${C.line}`, borderRadius: 14 }}>{e}</div>)}
+          </div>
+          <div style={{ textAlign: "center", marginTop: 10, fontFamily: "'Fraunces',Georgia,serif", fontSize: 24, fontWeight: 700 }}>{count}</div>
+        </div>
+      )}
+      {phase === "quiz" && (
+        <div>
+          <div style={{ padding: "16px 12px", borderRadius: 14, background: C.card, border: `1.5px solid ${C.line}`, textAlign: "center", fontSize: 18, fontWeight: 600 }}>{r.qs[qi].q}</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
+            {r.qs[qi].options.map((o, k) => {
+              const state = picked === null ? null : k === r.qs[qi].correct ? "ok" : k === picked ? "bad" : null;
+              return <button key={k} onClick={() => pick(k)} disabled={picked !== null} style={tileBtn(state)}>{o}</button>;
+            })}
+          </div>
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+// ─── 7 · KASKÁDA ───
+const KASK_DATA = [
+  { start: 7, steps: ["× 3", "− 5", "× 2", "+ 8"], a: 40 },
+  { start: 12, steps: ["+ 9", "÷ 3", "× 6", "− 17"], a: 25 },
+  { start: 5, steps: ["× 4", "+ 14", "÷ 2", "× 3", "− 19"], a: 32 },
+];
+function Kaskada({ meta, onDone, onBack }) {
+  const [round, setRound] = useState(0);
+  const [phase, setPhase] = useState("ready"); // ready | play | input | reveal
+  const [step, setStep] = useState(-1); // -1 = start číslo
+  const [val, setVal] = useState("");
+  const [hits, setHits] = useState(0);
+  const [lastOk, setLastOk] = useState(null);
+  const [done, setDone] = useState(false);
+  const [finalT, setFinalT] = useState(0);
+  const elapsed = useTimer(!done);
+  const r = KASK_DATA[round];
+
+  useEffect(() => {
+    if (phase !== "play") return;
+    const id = setTimeout(() => {
+      if (step + 1 < r.steps.length) setStep(step + 1);
+      else setPhase("input");
+    }, 1500);
+    return () => clearTimeout(id);
+  }, [phase, step, r]);
+
+  const submit = () => {
+    const g = parseInt(val, 10);
+    if (isNaN(g)) return;
+    const ok = g === r.a;
+    setLastOk(ok);
+    setHits((h) => h + (ok ? 1 : 0));
+    setPhase("reveal");
+  };
+  const next = () => {
+    if (round + 1 < KASK_DATA.length) { setRound(round + 1); setPhase("ready"); setStep(-1); setVal(""); setLastOk(null); }
+    else {
+      const total = clamp(hits * 25 + tb(elapsed, 90, 300, 25));
+      setFinalT(elapsed); setDone(true); onDone(total);
+    }
+  };
+  const score = clamp(hits * 25 + (done ? tb(finalT, 90, 300, 25) : 0));
+  if (done) return <Shell meta={meta} elapsed={finalT} live={score} onBack={onBack}>
+    <Result score={score} detail={`Správně ${hits}/3 řetězce · časový bonus +${tb(finalT, 90, 300, 25)} b`} onBack={onBack} />
+  </Shell>;
+  return (
+    <Shell meta={meta} elapsed={elapsed} live={hits * 25} onBack={onBack}>
+      <Progress i={round} n={KASK_DATA.length} />
+      {phase === "ready" && (
+        <div style={{ textAlign: "center", paddingTop: 20 }}>
+          <p style={{ fontSize: 15, color: C.soft }}>Operace poběží samy, drž mezivýsledek v hlavě. {r.steps.length} kroků.</p>
+          <button onClick={() => setPhase("play")} style={{ ...btn, padding: "13px 30px", fontSize: 16, background: C.ink, color: C.paper }}>🧮 Spustit</button>
+        </div>
+      )}
+      {phase === "play" && (
+        <div style={{ padding: "34px 12px", borderRadius: 14, background: C.card, border: `1.5px solid ${C.line}`, textAlign: "center" }}>
+          <div style={{ fontFamily: "'Fraunces',Georgia,serif", fontSize: 44, fontWeight: 700 }}>
+            {step === -1 ? r.start : r.steps[step]}
+          </div>
+          <div style={{ fontSize: 12, color: C.soft, marginTop: 8 }}>{step === -1 ? "výchozí číslo" : `krok ${step + 1} / ${r.steps.length}`}</div>
+        </div>
+      )}
+      {phase === "input" && (
+        <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+          <input value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} inputMode="numeric" placeholder="Výsledek…" autoFocus
+            style={{ flex: 1, padding: "12px 14px", fontSize: 16, borderRadius: 12, border: `1.5px solid ${C.line}`, background: C.card, outline: "none", fontFamily: "'Outfit',sans-serif" }} />
+          <button onClick={submit} style={{ ...btn, padding: "0 20px", background: C.ink, color: C.paper, fontSize: 15 }}>OK</button>
+        </div>
+      )}
+      {phase === "reveal" && (
+        <div style={{ textAlign: "center", marginTop: 10 }}>
+          <div style={{ fontFamily: "'Fraunces',Georgia,serif", fontSize: 26, fontWeight: 700, color: lastOk ? C.moss : C.bramble }}>
+            {lastOk ? `Přesně tak: ${r.a} · +25 b` : `Správně bylo ${r.a}`}
+          </div>
+          <button onClick={next} style={{ ...btn, marginTop: 12, padding: "11px 24px", background: C.ink, color: C.paper, fontSize: 15 }}>{round + 1 < KASK_DATA.length ? "Další řetězec" : "Vyhodnotit"}</button>
+        </div>
+      )}
+    </Shell>
+  );
+}
+
+// ─── 8 · OSA ───
+const OSA_ITEMS = [
+  { t: "Telefon", y: 1876 }, { t: "Internet", y: 1969 }, { t: "Knihtisk", y: 1450 }, { t: "Televize", y: 1926 }, { t: "Parní stroj", y: 1712 },
+];
+function Osa({ meta, onDone, onBack }) {
+  const [placed, setPlaced] = useState([]);
+  const [result, setResult] = useState(null);
+  const [done, setDone] = useState(false);
+  const elapsed = useTimer(!done);
+  const sorted = [...OSA_ITEMS].sort((a, b) => a.y - b.y);
+  const submit = () => {
+    const hits = placed.filter((it, k) => it.t === sorted[k].t).length;
+    const score = clamp(hits * 16 + (hits === 5 ? 20 : 0));
+    setResult({ hits, score }); setDone(true); onDone(score);
+  };
+  if (result) return <Shell meta={meta} elapsed={elapsed} live={result.score} onBack={onBack}>
+    <Result score={result.score} detail={`${result.hits}/5 na správném místě${result.hits === 5 ? " · +20 b za bezchybnou osu" : ""} — správně: ${sorted.map((s) => `${s.t} (${s.y})`).join(" → ")}`} onBack={onBack} />
+  </Shell>;
+  return (
+    <Shell meta={meta} elapsed={elapsed} live={0} onBack={onBack}>
+      <div style={{ fontSize: 14, color: C.soft, marginBottom: 8 }}>Ťukej na vynálezy <b>od nejstaršího po nejnovější</b>:</div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginBottom: 14 }}>
+        {OSA_ITEMS.filter((it) => !placed.includes(it)).map((it) => (
+          <button key={it.t} onClick={() => setPlaced([...placed, it])} style={{ ...tileBtn(null), padding: "11px 16px" }}>{it.t}</button>
+        ))}
+      </div>
+      <div style={{ borderTop: `2px solid ${C.ink}`, paddingTop: 10 }}>
+        {placed.length === 0 && <div style={{ fontSize: 13, color: C.soft, fontStyle: "italic" }}>Osa je zatím prázdná…</div>}
+        {placed.map((it, k) => (
+          <button key={it.t} onClick={() => setPlaced(placed.filter((x) => x !== it))} style={{ ...btn, display: "block", width: "100%", textAlign: "left", padding: "10px 12px", marginBottom: 6, background: C.mossPale, border: `1.5px solid ${C.moss}`, fontSize: 15 }}>
+            <span style={{ color: C.moss, fontWeight: 700, marginRight: 10 }}>{k + 1}.</span>{it.t} <span style={{ float: "right", color: C.soft, fontSize: 12 }}>✕</span>
+          </button>
+        ))}
+      </div>
+      {placed.length === 5 && <button onClick={submit} style={{ ...btn, marginTop: 12, width: "100%", padding: "13px 0", fontSize: 16, background: C.ink, color: C.paper }}>Vyhodnotit osu</button>}
+    </Shell>
+  );
+}
+
+// ─── 9 · TROJKA ───
+const T_PEOPLE = ["Adam", "Bára", "Cyril"];
+const T_DRINKS = ["káva", "čaj", "kakao"];
+const T_CITIES = ["Praha", "Brno", "Ostrava"];
+const T_SOLUTION = { Adam: ["čaj", "Brno"], "Bára": ["káva", "Ostrava"], Cyril: ["kakao", "Praha"] };
+const T_CLUES = ["Cyril bydlí v Praze.", "Adam nebydlí v Ostravě.", "Kávu pije ten, kdo bydlí v Ostravě.", "Cyril čaj nepije."];
+function Trojka({ meta, onDone, onBack }) {
+  const [pick, setPick] = useState({ Adam: [-1, -1], "Bára": [-1, -1], Cyril: [-1, -1] });
+  const [fails, setFails] = useState(0);
+  const [msg, setMsg] = useState(null);
+  const [score, setScore] = useState(null);
+  const done = score !== null;
+  const elapsed = useTimer(!done);
+  const cycle = (person, slot) => {
+    setMsg(null);
+    setPick((p) => ({ ...p, [person]: p[person].map((v, k) => (k === slot ? (v + 1) % 3 : v)) }));
+  };
+  const submit = () => {
+    if (Object.values(pick).some((v) => v.includes(-1))) { setMsg("Doplň všechna políčka."); return; }
+    let hits = 0;
+    T_PEOPLE.forEach((per) => {
+      if (T_DRINKS[pick[per][0]] === T_SOLUTION[per][0]) hits++;
+      if (T_CITIES[pick[per][1]] === T_SOLUTION[per][1]) hits++;
+    });
+    if (hits === 6) { const s = clamp(100 - fails * 15); setScore(s); onDone(s); }
+    else { setFails((f) => f + 1); setMsg(`Sedí ${hits}/6 políček — zkus to znovu (−15 b).`); }
+  };
+  if (done) return <Shell meta={meta} elapsed={elapsed} live={score} onBack={onBack}>
+    <Result score={score} detail={`Vyřešeno · chybné pokusy: ${fails} (−${fails * 15} b)`} onBack={onBack} />
+  </Shell>;
+  return (
+    <Shell meta={meta} elapsed={elapsed} live={clamp(100 - fails * 15)} onBack={onBack}>
+      <div style={{ padding: "12px 14px", borderRadius: 14, background: C.card, border: `1.5px solid ${C.line}`, fontSize: 14.5, lineHeight: 1.6, marginBottom: 12 }}>
+        {T_CLUES.map((c, k) => <div key={k}><span style={{ color: C.teal, fontWeight: 700 }}>{k + 1}.</span> {c}</div>)}
+      </div>
+      {T_PEOPLE.map((per) => (
+        <div key={per} style={{ display: "grid", gridTemplateColumns: "72px 1fr 1fr", gap: 7, alignItems: "center", marginBottom: 7 }}>
+          <b style={{ fontSize: 15 }}>{per}</b>
+          <button onClick={() => cycle(per, 0)} style={tileBtn(null)}>{pick[per][0] === -1 ? "nápoj?" : "☕ " + T_DRINKS[pick[per][0]]}</button>
+          <button onClick={() => cycle(per, 1)} style={tileBtn(null)}>{pick[per][1] === -1 ? "město?" : "🏙 " + T_CITIES[pick[per][1]]}</button>
+        </div>
+      ))}
+      {msg && <div style={{ fontSize: 13.5, color: C.bramble, marginTop: 6 }}>{msg}</div>}
+      <button onClick={submit} style={{ ...btn, marginTop: 12, width: "100%", padding: "13px 0", fontSize: 16, background: C.ink, color: C.paper }}>Zkontrolovat</button>
+    </Shell>
+  );
+}
+
+// ─── HERNA ───
+const GAMES = [
+  { id: "tmel", name: "TMEL", icon: "🔗", tag: "jedno slovo slepí obě sousloví", rule: "Najdi slovo, které doplní obě sousloví. +20 b za trefu, −4 b za omyl, časový bonus +20 b.", comp: Tmel },
+  { id: "humbuk", name: "HUMBUK", icon: "🥸", tag: "které slovo je vymyšlené?", rule: "Tři slova jsou skutečná (byť zapomenutá), jedno je podvrh. +16 b za odhalení, časový bonus +20 b.", comp: Humbuk },
+  { id: "odhadem", name: "ODHADEM", icon: "🎯", tag: "trefuj čísla citem", rule: "Pět otázek, žádné možnosti — jen tvůj odhad. Čím blíž, tím víc bodů (max 20 za otázku).", comp: Odhadem },
+  { id: "posloupka", name: "POSLOUPKA", icon: "🔢", tag: "prokoukni skryté pravidlo", rule: "Jaké číslo pokračuje v řadě? Pravidlo nemusí být matematické… +16 b za kolo, časový bonus +20 b.", comp: Posloupka },
+  { id: "rotor", name: "ROTOR", icon: "🔄", tag: "otoč to v hlavě", rule: "Jeden z tvarů je otočený originál, zbytek jsou zrcadla a podvrhy. +16 b za kolo, časový bonus +20 b.", comp: Rotor },
+  { id: "blesk", name: "BLESK", icon: "⚡", tag: "3 vteřiny na zapamatování", rule: "Mřížka blikne na 3 vteřiny, pak odpovídáš z paměti. +15 b za otázku, časový bonus +10 b.", comp: Blesk },
+  { id: "kaskada", name: "KASKÁDA", icon: "🧮", tag: "počty, které ti utíkají", rule: "Operace běží samy za sebou — drž mezivýsledek v hlavě a zapiš konečný. +25 b za řetězec, časový bonus +25 b.", comp: Kaskada },
+  { id: "osa", name: "OSA", icon: "🕰️", tag: "seřaď dějiny správně", rule: "Seřaď pět vynálezů od nejstaršího. +16 b za správnou pozici, +20 b za bezchybnou osu.", comp: Osa },
+  { id: "trojka", name: "TROJKA", icon: "🔍", tag: "mini logická mřížka", rule: "Tři osoby, nápoje a města. Čtyři stopy stačí na jediné řešení. Start 100 b, chybná kontrola −15 b.", comp: Trojka },
+  { id: "dvojsmysl", name: "DVOJSMYSL", icon: "🎭", tag: "dvě definice, jedno slovo", rule: "Obě definice popisují totéž slovo. +16 b za trefu, −4 b za omyl, časový bonus +20 b.", comp: Dvojsmysl },
+];
+
+function Herna() {
+  const [active, setActive] = useState(null);
+  const [scores, setScores] = useState({});
+  const total = Object.values(scores).reduce((a, b) => a + b, 0);
+  const playedAll = Object.keys(scores).length === GAMES.length;
+
+  const wrap = (children) => (
+    <div style={{ minHeight: "100vh", background: C.paper, color: C.ink, fontFamily: "'Outfit',system-ui,sans-serif" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Outfit:wght@400;500;600;700&display=swap');
+        button:focus-visible { outline: 3px solid ${C.teal}; outline-offset: 2px; }
+        @keyframes hin { from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none} }
+        .hin { animation: hin .3s ease both; }
+        @media (prefers-reduced-motion: reduce){ .hin{animation:none} }
+      `}</style>
+      <div style={{ maxWidth: 460, margin: "0 auto", padding: "18px 14px 40px" }}>{children}</div>
+    </div>
+  );
+
+  if (active) {
+    const g = GAMES.find((x) => x.id === active);
+    const Comp = g.comp;
+    return wrap(<div className="hin"><Comp key={g.id} meta={g} onBack={() => setActive(null)} onDone={(s) => setScores((sc) => ({ ...sc, [g.id]: s }))} /></div>);
+  }
+
+  return wrap(
+    <div className="hin">
+      <header style={{ borderBottom: `2px solid ${C.ink}`, paddingBottom: 10, marginBottom: 14 }}>
+        <h1 style={{ fontFamily: "'Fraunces',Georgia,serif", fontWeight: 700, fontSize: 30, margin: 0 }}>HERNA</h1>
+        <div style={{ fontSize: 12.5, color: C.soft, marginTop: 2 }}>10 denních braingames · prototypy · neděle 5. 7. 2026</div>
+      </header>
+      {total > 0 && (
+        <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 12, background: C.card, border: `1.5px solid ${C.line}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ fontSize: 14 }}>Dnešní kombo ({Object.keys(scores).length}/{GAMES.length} her)</span>
+          <b style={{ fontFamily: "'Fraunces',Georgia,serif", fontSize: 20 }}>{total}<span style={{ fontSize: 12, color: C.soft, fontWeight: 600 }}>/1000</span></b>
+        </div>
+      )}
+      {playedAll && <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 12, background: C.mossPale, border: `1.5px solid ${C.moss}`, fontSize: 14, fontWeight: 600, color: C.moss, textAlign: "center" }}>🏆 Celá herna dohrána!</div>}
+      <div style={{ display: "grid", gap: 9 }}>
+        {GAMES.map((g) => (
+          <button key={g.id} onClick={() => setActive(g.id)} style={{ ...btn, textAlign: "left", padding: "13px 14px", background: C.card, border: `1.5px solid ${C.line}`, borderRadius: 14, display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ fontSize: 26 }}>{g.icon}</span>
+            <span style={{ flex: 1 }}>
+              <span style={{ display: "block", fontFamily: "'Fraunces',Georgia,serif", fontWeight: 700, fontSize: 17 }}>{g.name}</span>
+              <span style={{ display: "block", fontSize: 13, color: C.soft }}>{g.tag}</span>
+            </span>
+            {scores[g.id] !== undefined ? (
+              <span style={{ fontWeight: 700, fontSize: 15, color: scores[g.id] >= 80 ? C.moss : C.ink, fontVariantNumeric: "tabular-nums" }}>{scores[g.id]} b</span>
+            ) : (
+              <span style={{ fontSize: 13, color: C.teal, fontWeight: 700 }}>Hrát →</span>
+            )}
+          </button>
+        ))}
+      </div>
+      <p style={{ fontSize: 12, color: C.soft, marginTop: 14, lineHeight: 1.5 }}>Každá hra: do 10 minut, max 100 b. Kukačka (hra #0) žije v samostatném prototypu.</p>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<Herna/>);
+</script>
+</body>
+</html>
